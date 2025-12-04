@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Downhill Ball Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: Arial, sans-serif;
+            background: linear-gradient(to bottom, #60a5fa, #3b82f6);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .game-container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+            padding: 24px;
+        }
+        
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+            gap: 20px;
+        }
+        
+        .score {
+            font-size: 24px;
+            font-weight: bold;
+            color: #1f2937;
+        }
+        
+        .best {
+            font-size: 20px;
+            font-weight: 600;
+            color: #6b7280;
+        }
+        
+        .reset-btn {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 16px;
+            background: #3b82f6;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background 0.2s;
+        }
+        
+        .reset-btn:hover {
+            background: #2563eb;
+        }
+        
+        #gameCanvas {
+            border: 4px solid #1f2937;
+            border-radius: 8px;
+            display: block;
+        }
+        
+        .instructions {
+            margin-top: 16px;
+            text-align: center;
+            color: #374151;
+            font-size: 14px;
+        }
+        
+        .instructions strong {
+            color: #1f2937;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <div class="header">
+            <div class="score">Distance: <span id="score">0</span></div>
+            <div class="best">Best: <span id="highScore">0</span></div>
+            <button class="reset-btn" onclick="resetGame()">
+                ↻ Reset
+            </button>
+        </div>
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div class="instructions">
+            <p>🎮 <strong>LEFT/RIGHT (A/D)</strong> to accelerate | <strong>SPACE/UP/W</strong> to jump | Tilt in air!</p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const highScoreEl = document.getElementById('highScore');
+        
+        let gameState = 'ready';
+        let highScore = 0;
+        
+        const game = {
+            player: {
+                x: 400,
+                y: 200,
+                vx: 0,
+                vy: 0,
+                angle: 0,
+                angularVelocity: 0,
+                radius: 20,
+                onGround: false
+            },
+            camera: { x: 0, y: 0 },
+            terrain: [],
+            keys: {},
+            gravity: 0.5,
+            friction: 0.98,
+            groundFriction: 0.985,
+            jumpPower: -12,
+            moveSpeed: 0.8,
+            tiltSpeed: 0.15,
+            score: 0,
+            obstacles: []
+        };
+        
+        function generateTerrain() {
+            game.terrain = [];
+            let y = 450;
+            for (let x = -1000; x < 5000; x += 20) {
+                if (x < 200) {
+                    y += (Math.random() - 0.5) * 10;
+                } else {
+                    y += (Math.random() - 0.35) * 35;
+                }
+                y = Math.max(250, Math.min(550, y));
+                game.terrain.push({ x, y });
+            }
+        }
+        
+        function generateObstacles() {
+            game.obstacles = [];
+            for (let i = 30; i < game.terrain.length; i += Math.floor(Math.random() * 20) + 15) {
+                const terrain = game.terrain[i];
+                game.obstacles.push({
+                    x: terrain.x,
+                    y: terrain.y - 30,
+                    width: 25,
+                    height: 30
+                });
+            }
+        }
+        
+        function getTerrainY(x) {
+            for (let i = 0; i < game.terrain.length - 1; i++) {
+                const p1 = game.terrain[i];
+                const p2 = game.terrain[i + 1];
+                
+                if (x >= p1.x && x <= p2.x) {
+                    const t = (x - p1.x) / (p2.x - p1.x);
+                    return p1.y + (p2.y - p1.y) * t;
+                }
+            }
+            return 450;
+        }
+        
+        function getTerrainAngle(x) {
+            for (let i = 0; i < game.terrain.length - 1; i++) {
+                const p1 = game.terrain[i];
+                const p2 = game.terrain[i + 1];
+                
+                if (x >= p1.x && x <= p2.x) {
+                    return Math.atan2(p2.y - p1.y, p2.x - p1.x);
+                }
+            }
+            return 0;
+        }
+        
+        function update() {
+            if (gameState !== 'playing') return;
+            
+            const player = game.player;
+            
+            player.vy += game.gravity;
+            
+            const terrainY = getTerrainY(player.x);
+            const distToGround = terrainY - player.y;
+            
+            if (distToGround <= player.radius && player.vy >= 0) {
+                player.onGround = true;
+                player.y = terrainY - player.radius;
+                player.vy = 0;
+                
+                const terrainAngle = getTerrainAngle(player.x);
+                player.angle = terrainAngle;
+                player.angularVelocity = 0;
+                
+                const slopeForce = Math.sin(terrainAngle) * 0.6;
+                player.vx += slopeForce;
+                player.vx *= game.groundFriction;
+            } else {
+                player.onGround = false;
+            }
+            
+            if ((game.keys[' '] || game.keys['ArrowUp'] || game.keys['w']) && player.onGround) {
+                player.vy = game.jumpPower;
+                player.onGround = false;
+            }
+            
+            if (game.keys['ArrowLeft'] || game.keys['a']) {
+                if (player.onGround) {
+                    player.vx -= game.moveSpeed;
+                } else {
+                    player.angularVelocity -= game.tiltSpeed;
+                }
+            }
+            if (game.keys['ArrowRight'] || game.keys['d']) {
+                if (player.onGround) {
+                    player.vx += game.moveSpeed;
+                } else {
+                    player.angularVelocity += game.tiltSpeed;
+                }
+            }
+            
+            if (!player.onGround) {
+                player.angle += player.angularVelocity;
+                player.angularVelocity *= 0.95;
+                player.vx *= game.friction;
+            }
+            
+            player.x += player.vx;
+            player.y += player.vy;
+            
+            const maxSpeed = 15;
+            if (player.vx > maxSpeed) player.vx = maxSpeed;
+            if (player.vx < -maxSpeed) player.vx = -maxSpeed;
+            
+            game.camera.x = player.x - 400;
+            game.camera.y = player.y - 300;
+            
+            for (const obs of game.obstacles) {
+                if (Math.abs(player.x - obs.x) < obs.width / 2 + player.radius &&
+                    Math.abs(player.y - obs.y) < obs.height / 2 + player.radius) {
+                    crash();
+                }
+            }
+            
+            if (player.x > game.score) {
+                game.score = player.x;
+            }
+            
+            if (player.y > 700) {
+                crash();
+            }
+            
+            scoreEl.textContent = Math.floor(game.score);
+        }
+        
+        function crash() {
+            gameState = 'crashed';
+            if (game.score > highScore) {
+                highScore = Math.floor(game.score);
+                highScoreEl.textContent = highScore;
+            }
+        }
+        
+        function render() {
+            const player = game.player;
+            const camera = game.camera;
+            
+            ctx.fillStyle = '#87CEEB';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.fillStyle = '#4a5d4a';
+            ctx.beginPath();
+            ctx.moveTo(-camera.x, canvas.height);
+            
+            for (const point of game.terrain) {
+                const screenX = point.x - camera.x;
+                const screenY = point.y - camera.y;
+                if (screenX > -100 && screenX < canvas.width + 100) {
+                    ctx.lineTo(screenX, screenY);
+                }
+            }
+            
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.strokeStyle = '#2d3a2d';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            let started = false;
+            for (const point of game.terrain) {
+                const screenX = point.x - camera.x;
+                const screenY = point.y - camera.y;
+                if (screenX > -100 && screenX < canvas.width + 100) {
+                    if (!started) {
+                        ctx.moveTo(screenX, screenY);
+                        started = true;
+                    } else {
+                        ctx.lineTo(screenX, screenY);
+                    }
+                }
+            }
+            ctx.stroke();
+            
+            ctx.fillStyle = '#654321';
+            for (const obs of game.obstacles) {
+                const screenX = obs.x - camera.x;
+                const screenY = obs.y - camera.y;
+                if (screenX > -100 && screenX < canvas.width + 100) {
+                    ctx.fillRect(screenX - obs.width/2, screenY - obs.height/2, obs.width, obs.height);
+                }
+            }
+            
+            const screenX = player.x - camera.x;
+            const screenY = player.y - camera.y;
+            
+            ctx.save();
+            ctx.translate(screenX, screenY);
+            
+            const gradient1 = ctx.createRadialGradient(0, 0, 0, 0, 0, player.radius + 8);
+            gradient1.addColorStop(0, 'rgba(255, 100, 100, 0.4)');
+            gradient1.addColorStop(1, 'rgba(255, 100, 100, 0)');
+            ctx.fillStyle = gradient1;
+            ctx.beginPath();
+            ctx.arc(0, 0, player.radius + 8, 0, Math.PI * 2);
+            ctx.fill();
+            
+            const gradient2 = ctx.createRadialGradient(-5, -5, 0, 0, 0, player.radius);
+            gradient2.addColorStop(0, '#ff6b6b');
+            gradient2.addColorStop(0.7, '#e74c3c');
+            gradient2.addColorStop(1, '#c0392b');
+            ctx.fillStyle = gradient2;
+            ctx.beginPath();
+            ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.save();
+            ctx.rotate(player.angle * 2);
+            
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.lineWidth = 2;
+            for (let i = 0; i < 8; i++) {
+                const angle = (Math.PI * 2 * i) / 8;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(Math.cos(angle) * player.radius, Math.sin(angle) * player.radius);
+                ctx.stroke();
+            }
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.beginPath();
+            ctx.arc(0, 0, 5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.beginPath();
+            ctx.arc(-7, -7, 6, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, player.radius - 2, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            ctx.restore();
+            
+            if (gameState === 'ready') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('DOWNHILL BALL', canvas.width / 2, canvas.height / 2 - 60);
+                
+                ctx.font = '24px Arial';
+                ctx.fillText('Press SPACE to start', canvas.width / 2, canvas.height / 2);
+                ctx.fillText('LEFT/RIGHT or A/D to move', canvas.width / 2, canvas.height / 2 + 40);
+                ctx.fillText('SPACE or UP or W to jump', canvas.width / 2, canvas.height / 2 + 80);
+                ctx.fillText('Tilt in air with arrow keys!', canvas.width / 2, canvas.height / 2 + 120);
+            }
+            
+            if (gameState === 'crashed') {
+                ctx.fillStyle = 'rgba(255, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('CRASHED!', canvas.width / 2, canvas.height / 2 - 40);
+                
+                ctx.font = '24px Arial';
+                ctx.fillText('Press SPACE to restart', canvas.width / 2, canvas.height / 2 + 20);
+            }
+        }
+        
+        function resetGame() {
+            game.player = {
+                x: 400,
+                y: 200,
+                vx: 0,
+                vy: 0,
+                angle: 0,
+                angularVelocity: 0,
+                radius: 20,
+                onGround: false
+            };
+            game.camera = { x: 0, y: 0 };
+            game.score = 0;
+            generateTerrain();
+            generateObstacles();
+            scoreEl.textContent = '0';
+            gameState = 'playing';
+        }
+        
+        window.addEventListener('keydown', (e) => {
+            if (e.key === ' ') {
+                e.preventDefault();
+            }
+            game.keys[e.key] = true;
+            
+            if (e.key === ' ' && gameState === 'ready') {
+                gameState = 'playing';
+            } else if (e.key === ' ' && gameState === 'crashed') {
+                resetGame();
+            }
+        });
+        
+        window.addEventListener('keyup', (e) => {
+            game.keys[e.key] = false;
+        });
+        
+        generateTerrain();
+        generateObstacles();
+        
+        function gameLoop() {
+            update();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        gameLoop();
+    </script>
+</body>
+</html>
